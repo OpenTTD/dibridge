@@ -272,6 +272,12 @@ class IRCRelay(irc.client_aio.AioSimpleIRCClient):
             status += f"**{len(self._puppets)}** IRC connections, **{joined}** connected\n"
         return status
 
+    def get_channel(self):
+        return self._channel
+
+    def get_host(self):
+        return self._host
+
     def get_irc_username(self, discord_id, discord_username):
         if discord_id not in self._puppets:
             return self._sanitize_discord_username(discord_username)

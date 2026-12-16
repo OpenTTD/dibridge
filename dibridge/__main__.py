@@ -18,6 +18,9 @@ log = logging.getLogger(__name__)
 @click_sentry
 @click.option("--discord-token", help="Discord bot token to authenticate.", required=True)
 @click.option("--discord-channel-id", help="Discord channel ID to relay to.", required=True, type=int)
+@click.option("--discord-opt-in-role-id", help="Discord opt-in role ID", required=True, type=int)
+@click.option("--discord-opt-out-role-id", help="Discord opt-out role ID", required=True, type=int)
+@click.option("--discord-policy-url", help="URL of privacy policy for Discord opt-in mechanism", default="")
 @click.option("--irc-host", help="IRC host to connect to.", required=True)
 @click.option("--irc-port", help="IRC SSL port to connect to.", default=6697, type=int)
 @click.option("--irc-nick", help="IRC nick to use.", required=True)
@@ -34,6 +37,9 @@ log = logging.getLogger(__name__)
 def main(
     discord_token,
     discord_channel_id,
+    discord_opt_in_role_id,
+    discord_opt_out_role_id,
+    discord_policy_url,
     irc_host,
     irc_port,
     irc_nick,
@@ -53,7 +59,16 @@ def main(
     if not irc_ignore_list:
         irc_ignore_list = []
 
-    thread_d = threading.Thread(target=discord.start, args=[discord_token, discord_channel_id])
+    thread_d = threading.Thread(
+        target=discord.start,
+        args=[
+            discord_token,
+            discord_channel_id,
+            discord_opt_in_role_id,
+            discord_opt_out_role_id,
+            discord_policy_url
+            ],
+    )
     thread_i = threading.Thread(
         target=irc.start,
         args=[

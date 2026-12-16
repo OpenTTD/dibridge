@@ -15,7 +15,7 @@ IRC_MAX_LINE_LENGTH = 400
 
 
 class RelayDiscord(discord.Client):
-    def __init__(self, channel_id):
+    def __init__(self, channel_id, opt_in_role_id, opt_out_role_id, policy_url):
         # We need many intents:
         # - messages, to receive messages.
         # - guilds, to get the channel.
@@ -30,13 +30,18 @@ class RelayDiscord(discord.Client):
 
         self._status = None
         self._channel_id = channel_id
+        self.opt_in_role_id = opt_in_role_id
+        self.opt_out_role_id = opt_out_role_id
+        self.policy_url = policy_url
         self._commands = discord.app_commands.CommandTree(self)
 
         # Rebind the commands to the current client.
         self.command_status.binding = self
+        self.command_consent.binding = self
 
         # Add the commands we are listening too.
         self._commands.add_command(self.command_status)
+        self._commands.add_command(self.command_consent)
 
     async def setup_hook(self):
         # Sync the commands, so Discord knows about them too.
@@ -65,7 +70,7 @@ class RelayDiscord(discord.Client):
 
         log.info("Logged on to Discord as '%s'", self.user)
 
-    async def on_message(self, message):
+    async def on_message(self, message: discord.Message):
         # Only monitor the indicated channel.
         if message.channel.id != self._channel_id:
             return
@@ -75,6 +80,15 @@ class RelayDiscord(discord.Client):
         # We don't care if it isn't a message or a reply.
         if message.type not in (discord.MessageType.default, discord.MessageType.reply):
             return
+        # If the author opted out, don't send the message.
+        if message.author.get_role(self.opt_out_role_id):
+            return
+        # If the author did not opt in (or opt out), send them a DM with the consent UI, but don't send the message.
+        if not message.author.get_role(self.opt_in_role_id):
+            consent_view = ConsentView(message.author, self._channel_id, relay.IRC.get_channel(), relay.IRC.get_host(), self.policy_url, self.process_opt_in, self.process_opt_out)
+            await message.author.send(view=consent_view)
+            return
+
 
         relay.IRC.update_status(message.author.id, message.author.status == discord.Status.offline)
 
@@ -160,6 +174,12 @@ class RelayDiscord(discord.Client):
 
         await interaction.response.send_message(status, ephemeral=True)
 
+    @discord.app_commands.command(name="ircbridge", description="Opt in/out to your messages being sent to IRC")
+    async def command_consent(self, interaction: discord.Interaction):
+        consent_view = ConsentView(interaction.user, self._channel_id, relay.IRC.get_channel(), relay.IRC.get_host(), self.policy_url, self.process_opt_in, self.process_opt_out)
+        await interaction.response.send_message(view=consent_view, ephemeral=True)
+
+
     async def _send_message(self, irc_username, message):
         await self._channel_webhook.send(
             message,
@@ -177,6 +197,33 @@ class RelayDiscord(discord.Client):
             activity=discord.Activity(type=discord.ActivityType.watching, name=status),
             status=discord.Status.online,
         )
+
+    async def process_opt_in(self, interaction: discord.Interaction):
+        user_id = interaction.user.id
+        guild = self._channel.guild
+        member = await guild.fetch_member(user_id)
+        opt_in_role = guild.get_role(self.opt_in_role_id)
+        opt_out_role = guild.get_role(self.opt_out_role_id)
+
+        # Give the opt in role
+        await member.add_roles(opt_in_role, reason=f"Opted in to IRC bridging via interaction ID {interaction.id}")
+
+        # Also remove the opt out role, if it exists
+        if opt_out_role in member.roles:
+            await member.remove_roles(opt_out_role, reason=f"Opted in to IRC bridging via interaction ID {interaction.id}")
+
+    async def process_opt_out(self, user_id):
+        guild = self._channel.guild
+        member = await guild.fetch_member(user_id)
+        opt_in_role = guild.get_role(self.opt_in_role_id)
+        opt_out_role = guild.get_role(self.opt_out_role_id)
+
+        # Give the opt out role
+        await member.add_roles(opt_out_role)
+
+        # Also remove the opt in role, if it exists
+        if opt_in_role in member.roles:
+            await member.remove_roles(opt_in_role)
 
     async def _stop(self):
         sys.exit(1)
@@ -205,8 +252,8 @@ class RelayDiscord(discord.Client):
         asyncio.run_coroutine_threadsafe(self._update_presence(status), self.loop)
 
 
-def start(token, channel_id):
-    relay.DISCORD = RelayDiscord(channel_id)
+def start(token, channel_id, opt_in_role_id, opt_out_role_id, policy_url):
+    relay.DISCORD = RelayDiscord(channel_id, opt_in_role_id, opt_out_role_id, policy_url)
     backoff = discord.backoff.ExponentialBackoff()
 
     while True:
@@ -217,3 +264,58 @@ def start(token, channel_id):
             log.exception("Discord client stopped unexpectedly; will reconnect in %.2f seconds", retry)
 
             asyncio.run(asyncio.sleep(retry))
+
+
+class ConsentView(discord.ui.LayoutView):
+    def __init__(self, user, discord_channel_id, irc_channel, irc_host, policy_url, agree_callback, disagree_callback):
+        self.user = user
+        self.agree_callback = agree_callback
+        self.disagree_callback = disagree_callback
+
+        super().__init__(timeout=300)
+
+        text_display = discord.ui.TextDisplay(textwrap.dedent(f"""\
+            ## IRC bridge consent
+
+            This bot "bridges" the Discord channel <#{discord_channel_id}> to the IRC channel {irc_channel} on {irc_host}.
+
+            Your messages in the Discord channel will be sent to the IRC channel, if you agree.
+
+            You can change your choice at any time by using this command (/ircbridge) again.
+
+            Please read our privacy policy: {policy_url}
+
+            If you consent to the above, click "I agree" below.
+        """))
+
+        action_row = discord.ui.ActionRow()
+
+        agree_button = discord.ui.Button(style=discord.ButtonStyle.primary, label="I agree")
+        disagree_button = discord.ui.Button(style=discord.ButtonStyle.primary, label="I disagree")
+        agree_button.callback = self.on_agree
+        disagree_button.callback = self.on_disagree
+
+        action_row.add_item(agree_button)
+        action_row.add_item(disagree_button)
+
+        self.add_item(text_display)
+        self.add_item(action_row)
+
+    # Agree button was clicked
+    async def on_agree(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+        await self.agree_callback(interaction)
+        await interaction.followup.send("You have opted in to IRC bridging.", ephemeral=True)
+        self.stop()
+
+    # Disagree button was clicked
+    async def on_disagree(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+        await self.disagree_callback(self.user.id)
+        await interaction.followup.send("You have opted out from IRC bridging.", ephemeral=True)
+        self.stop()
+
+    async def on_timeout(self):
+        await self.disagree_callback(self.user.id)
+        await self.user.send(f"As no response was received within {self.timeout} seconds, you have been excluded "
+                             "from IRC bridging. To opt in, you can use the /ircbridge command.")

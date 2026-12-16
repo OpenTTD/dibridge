@@ -47,30 +47,51 @@ There are however some limitations:
 - On IRC you do not see who is online on Discord unless they said something.
 - On Discord you do not see who is online on IRC unless they said something.
 
+## Opt-in for Discord
+
+Discord now requires bots on large servers to get [their approval](https://support-dev.discord.com/hc/en-us/articles/6207308062871-What-are-Privileged-Intents)
+to read message contents, which comes with some rules.
+One of them is that we need users to agree explicitly before we send their messages elsewhere.
+
+Therefore, the Discord end of the bridge requires users to opt in before their messages are sent to IRC.
+
+This is done by using two Discord roles, one for "opt-in" and one for "opt-out".
+Only users with the "opt-in" role will have their messages bridged to IRC.
+If a user without either role talks in the bridged Discord channel, the bot will message them to ask them to opt in or out.
+If they don't respond within 5 minutes, they are marked as opt-out.
+Users can opt in or out at any time using the /ircbridge command.
+
 ## Usage
 
 ```
 Usage: python -m dibridge [OPTIONS]
 
 Options:
-  --sentry-dsn TEXT             Sentry DSN.
-  --sentry-environment TEXT     Environment we are running in.
-  --discord-token TEXT          Discord bot token to authenticate.  [required]
-  --discord-channel-id INTEGER  Discord channel ID to relay to.  [required]
-  --irc-host TEXT               IRC host to connect to.  [required]
-  --irc-port INTEGER            IRC SSL port to connect to.
-  --irc-nick TEXT               IRC nick to use.  [required]
-  --irc-channel TEXT            IRC channel to relay to, without the first
-                                '#'.  [required]
-  --irc-puppet-ip-range TEXT    An IPv6 CIDR range to use for IRC puppets.
-                                (2001:A:B:C:D::/80)
-  --irc-puppet-postfix TEXT     Postfix to add to IRC puppet nicknames
-                                (default: none).
-  --irc-ignore-list TEXT        IRC nicknames to not relay messages for (comma
-                                separated, case-insensitive).
-  --irc-idle_timeout INTEGER    IRC puppet idle timeout, in seconds (default:
-                                2 days).
-  -h, --help                    Show this message and exit.
+  --sentry-dsn TEXT               Sentry DSN.
+  --sentry-environment TEXT       Environment we are running in.
+  --discord-token TEXT            Discord bot token to authenticate.
+                                  [required]
+  --discord-channel-id INTEGER    Discord channel ID to relay to.  [required]
+  --discord-opt-in-role-id INTEGER
+                                  Discord opt-in role ID  [required]
+  --discord-opt-out-role-id INTEGER
+                                  Discord opt-out role ID  [required]
+  --discord-policy-url TEXT       URL of privacy policy for Discord opt-in
+                                  mechanism
+  --irc-host TEXT                 IRC host to connect to.  [required]
+  --irc-port INTEGER              IRC SSL port to connect to.
+  --irc-nick TEXT                 IRC nick to use.  [required]
+  --irc-channel TEXT              IRC channel to relay to, without the first
+                                  '#'.  [required]
+  --irc-puppet-ip-range TEXT      An IPv6 CIDR range to use for IRC puppets.
+                                  (2001:A:B:C:D::/80)
+  --irc-puppet-postfix TEXT       Postfix to add to IRC puppet nicknames
+                                  (default: none).
+  --irc-ignore-list TEXT          IRC nicknames to not relay messages for
+                                  (comma separated, case-insensitive).
+  --irc-idle-timeout INTEGER      IRC puppet idle timeout, in seconds
+                                  (default: 2 days).
+  -h, --help                      Show this message and exit.
 ```
 
 You can also set environment variables instead of using the options.
@@ -95,8 +116,14 @@ Without those, this application will fail to start.
 
 After creating a bot, you need to invite this bot to your Discord channel.
 If you are not the owner of that channel, you would need to make the bot `Public` before the admin can add it.
-The bot needs at least `Send Messages`, `Read Messages` and `Manage Webhooks` permissions on the Discord server channel.
+The bot needs at least `Send Messages`, `Read Messages`, `Manage Webhooks` and `Manage Roles` permissions on the Discord server channel.
 These permissions need to be assigned on the Discord server itself, by someone with sufficient permissions to do so.
+
+Also, two roles need to be created, for users who have opted in and opted out of bridging respectively.
+These roles do not need any specific permissions, and they need to be lower than the bot's role (so the bot can assign them).
+The IDs of these roles need to be passed in `--discord-opt-in-role-id` and `discord-opt-out-role-id`.
+
+The `--discord-policy-url` is a URL of a privacy policy which is shown in the message for opting in or out.
 
 ### IRC Puppet IP Range
 
